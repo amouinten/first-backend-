@@ -66,6 +66,7 @@ ouinshop-backend/
 |---|---|---|
 | name | String | Required, at least 2 characters |
 | email | String | Required, unique |
+| role | String | `user` (default) or `admin`. Never set by registration |
 | passwordHash | String | bcrypt hash, never returned in responses |
 
 Passwords are never stored as plain text, and the password hash is never included in API responses.
@@ -78,6 +79,7 @@ Passwords are never stored as plain text, and the password hash is never include
 |---|---|---|---|
 | POST | `/api/auth/register` | Register a new user | Public |
 | POST | `/api/auth/login` | Log in and receive a JWT | Public |
+| GET | `/api/auth/me` | Who the current token belongs to | Any valid token |
 
 ### Products
 
@@ -85,11 +87,11 @@ Passwords are never stored as plain text, and the password hash is never include
 |---|---|---|---|
 | GET | `/api/products` | Retrieve all products | Public |
 | GET | `/api/products/:id` | Retrieve one product | Public |
-| POST | `/api/products` | Create a product | JWT required |
-| PUT | `/api/products/:id` | Update a product | JWT required |
-| DELETE | `/api/products/:id` | Delete a product | JWT required |
+| POST | `/api/products` | Create a product | Admin only |
+| PUT | `/api/products/:id` | Update a product | Admin only |
+| DELETE | `/api/products/:id` | Delete a product | Admin only |
 
-Role-based authorization (administrator vs. customer) is not implemented, as allowed by the lab. Any logged-in user can manage products. In production this would require additional authorization.
+Role-based authorization is implemented: accounts have the role `user` (default) or `admin`. Only admins can create, update and delete products. A logged-in user who is not an admin receives `403 Forbidden`. Registration always creates a `user`; to make an admin, run `npm run make-admin -- someone@mail.com` after that account has registered.
 
 ### Example requests
 
@@ -136,6 +138,7 @@ POST /api/products
 | 201 | Successful creation |
 | 400 | Invalid input (validation failed) |
 | 401 | Missing or invalid authentication |
+| 403 | Authenticated but not allowed (admin role required) |
 | 404 | Resource or route not found |
 | 409 | Duplicate email |
 | 429 | Too many requests (rate limit exceeded) |
@@ -179,6 +182,8 @@ Error responses are consistent across the API:
 
 4. An authentication middleware extracts the token from the header, verifies its signature and expiry, and either lets the request continue or returns `401 Unauthorized`.
 
+On every protected request the middleware also loads the user from the database, so the role is always current (a promoted or deleted account takes effect immediately). The `requireAdmin` middleware then allows or rejects the request (403).
+
 The JWT secret is stored in an environment variable and is never hardcoded in the source code.
 
 ## Rate limiting
@@ -194,7 +199,15 @@ When a limit is exceeded, the API returns `429 Too Many Requests`.
 
 ## OAuth 2.0
 
-> TODO: complete or remove this section depending on what you implemented. Describe the provider used (for example Google), the flow (Authorization Code with PKCE), and how the backend verifies the access token on protected endpoints.
+Protected endpoints also accept an OAuth 2.0 / OpenID Connect access token from an external provider, in the same header:
+
+```
+Authorization: Bearer <ACCESS_TOKEN>
+```
+
+If the token is not one of this API's JWTs, the middleware sends it to the provider's userinfo endpoint (configured in the environment, see `.env.example`). The token is accepted only if the provider confirms it and returns an email address that it has not marked as unverified. An optional allow-list of emails can restrict who may sign in, and verified results are cached for 5 minutes. An OAuth user is treated as an admin only when the provider has verified the email and a local account with the same email has the `admin` role. Otherwise the role is `user`.
+
+> TODO: add the provider you used for the lab (for example Google) and the Thunder Client settings (Authorization Code flow with PKCE, authorization URL, token URL, client ID, redirect URI).
 
 ## Installation and setup
 
@@ -241,13 +254,23 @@ The `.env` file is excluded from Git through `.gitignore`. Never commit real cre
 
 **MongoDB Atlas:** create a free cluster, add a database user, allow your IP address, copy the connection string, and put it in `MONGODB_URI`.
 
-### 4. Seed sample products (optional)
+### 4. Create an admin (optional)
+
+Register an account through the API or the website, then promote it:
+
+```bash
+npm run make-admin -- your@email.com
+```
+
+Log out and back in on the website to see the admin buttons.
+
+### 5. Seed sample products (optional)
 
 ```bash
 npm run seed
 ```
 
-### 5. Run the server
+### 6. Run the server
 
 ```bash
 npm run dev     # development, with auto-restart
